@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     anthropic_api_key: str = ""
-    anthropic_model: str = "claude-opus-4-7"
+    anthropic_model: str = "claude-sonnet-4-6"
     database_url: str = "sqlite:///./smart_znjan.db"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
