@@ -22,10 +22,12 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+API_VERSION = "0.2.0"
+
 app = FastAPI(
     title="Smart Žnjan API",
     description="Upravljanje područjem Žnjana — parking, sportski tereni, prijave, loyalty, rasvjeta, navodnjavanje.",
-    version="0.1.0",
+    version=API_VERSION,
     lifespan=lifespan,
 )
 
@@ -49,9 +51,15 @@ app.include_router(insights.router)
 
 @app.get("/")
 def root() -> dict:
-    return {"name": "Smart Žnjan API", "version": "0.1.0", "docs": "/docs"}
+    return {"name": "Smart Žnjan API", "version": API_VERSION, "docs": "/docs"}
 
 
-@app.get("/api/v1/health")
+@app.get("/api/v1/health", tags=["meta"])
 def health() -> dict:
-    return {"status": "ok", "ai": settings.has_api_key}
+    """Liveness + whether a real Claude key is configured (UI shows this)."""
+    return {
+        "status": "ok",
+        "ai": settings.has_api_key,
+        "model": settings.anthropic_model if settings.has_api_key else "offline-heuristika",
+        "version": API_VERSION,
+    }

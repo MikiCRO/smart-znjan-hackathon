@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,6 +12,7 @@ from ..engine.schema import (
     LightZoneOut,
     LightZoneUpdate,
 )
+from ..timeutil import utcnow
 
 
 router = APIRouter(prefix="/api/v1/infra", tags=["infra"])
@@ -37,7 +36,7 @@ def update_light(zone_id: str, body: LightZoneUpdate, db: Session = Depends(get_
         z.brightness = body.brightness
     if body.mode is not None:
         z.mode = body.mode
-    z.last_changed = datetime.utcnow()
+    z.last_changed = utcnow()
     db.commit()
     db.refresh(z)
     return z
@@ -62,7 +61,7 @@ def update_irrigation(zone_id: str, body: IrrigationZoneUpdate, db: Session = De
             z.soil_moisture = min(100, z.soil_moisture + 10)
     if body.schedule is not None:
         z.schedule = body.schedule
-    z.last_changed = datetime.utcnow()
+    z.last_changed = utcnow()
     db.commit()
     db.refresh(z)
     return z

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import random
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
+
+from ..timeutil import utcnow
 
 from ..db.models import (
     Court,
@@ -164,15 +166,22 @@ def _ensure_irrigation(db: Session) -> None:
 
 
 def _ensure_issues(db: Session) -> None:
-    for it in SAMPLE_ISSUES:
+    now = utcnow()
+    # Spread the three showcase reports over the last few days so the citizen
+    # "Tvoje prijave" list shows a believable range of relative times.
+    ages = [timedelta(hours=5), timedelta(days=1, hours=3), timedelta(days=2, hours=8)]
+    for it, age in zip(SAMPLE_ISSUES, ages):
         if not db.get(Issue, it["id"]):
-            db.add(Issue(**it))
+            created = now - age
+            db.add(Issue(**it, created_at=created, updated_at=created))
 
 
 def _ensure_loyalty(db: Session) -> None:
-    if db.execute(select(LoyaltyEvent).limit(1)).first():
+    # Keyed on the fixed demo ids, not "any event exists" — citizens create
+    # their own events during a demo and those must not block a reseed.
+    if db.get(LoyaltyEvent, "le_001"):
         return
-    now = datetime.utcnow()
+    now = utcnow()
     events = [
         ("le_001", "usr_ana", "report", 30, "Prijava: prepuni kontejneri", now - timedelta(days=4)),
         ("le_002", "usr_ana", "report", 50, "Prijava: razbijeno staklo (kritično)", now - timedelta(days=2)),
@@ -185,9 +194,9 @@ def _ensure_loyalty(db: Session) -> None:
 
 
 def _ensure_reservations(db: Session) -> None:
-    if db.execute(select(Reservation).limit(1)).first():
+    if db.get(Reservation, "rsv_seed_1"):
         return
-    now = datetime.utcnow()
+    now = utcnow()
     db.add(Reservation(
         id="rsv_seed_1", user_id="usr_ana", court_id="court_tenis1",
         starts_at=now - timedelta(days=1, hours=2), ends_at=now - timedelta(days=1, hours=1),
@@ -259,7 +268,7 @@ def _ensure_rich_history(db: Session) -> None:
         return
 
     rng = random.Random(42)
-    now = datetime.utcnow()
+    now = utcnow()
     citizen_ids = ["usr_ana", "usr_ivan"]
 
     # ── 40 issues distributed across the gradient + last 14 days
@@ -354,7 +363,7 @@ def _ensure_court_history(db: Session) -> None:
     if db.execute(select(Reservation).where(Reservation.id.like("rsv_h_%"))).first():
         return
     rng = random.Random(43)
-    now = datetime.utcnow()
+    now = utcnow()
     n = 0
     for court_id, (count, peak_pool) in _COURT_HISTORY.items():
         court = db.get(Court, court_id)
@@ -388,7 +397,54 @@ def _ensure_court_history(db: Session) -> None:
             n += 1
 
 
+# ── Freshness ───────────────────────────────────────────────────────────────
+#
+# The generated history (heatmap, category mix, court demand) is always relative
+# to "now". A database seeded weeks ago makes every chart look empty and every
+# timestamp read "prije 103 d", so demo rows are regenerated once they age out.
+# Only rows this seeder created are touched — citizen-created data is never
+# deleted.
+
+_FRESH_FOR_HOURS = 20
+
+# Generated series are matched by prefix; the handful of fixed sample rows by
+# exact id. Never match a bare prefix like "iss_0" — citizen-created ids are
+# random hex and could collide with it.
+_DEMO_ID_PREFIXES = {
+    Issue: ("iss_h_",),
+    LoyaltyEvent: ("le_h_",),
+    Reservation: ("rsv_h_",),
+}
+
+_FIXED_DEMO_IDS = {
+    Issue: [it["id"] for it in SAMPLE_ISSUES],
+    LoyaltyEvent: [f"le_{n:03d}" for n in range(1, 6)],
+    Reservation: ["rsv_seed_1"],
+}
+
+
+def _history_is_stale(db: Session) -> bool:
+    newest = db.execute(
+        select(func.max(LoyaltyEvent.created_at)).where(LoyaltyEvent.id.like("le_h_%"))
+    ).scalar()
+    if newest is None:
+        return True
+    return (utcnow() - newest) > timedelta(hours=_FRESH_FOR_HOURS)
+
+
+def _purge_demo_history(db: Session) -> None:
+    for model, prefixes in _DEMO_ID_PREFIXES.items():
+        for prefix in prefixes:
+            db.execute(delete(model).where(model.id.like(f"{prefix}%")))
+    for model, ids in _FIXED_DEMO_IDS.items():
+        db.execute(delete(model).where(model.id.in_(ids)))
+    db.commit()
+
+
 def seed_all(db: Session) -> None:
+    if _history_is_stale(db):
+        _purge_demo_history(db)
+
     _ensure_users(db)
     _ensure_parking(db)
     _ensure_courts(db)

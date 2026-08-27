@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db.models import Court, LoyaltyEvent, Reservation, User
 from ..db.session import get_db
+from ..timeutil import to_naive_utc, utcnow
 from ..engine.schema import (
     CourtOut,
     ReservationOut,
@@ -44,8 +45,13 @@ def reserve(req: ReservationRequest, db: Session = Depends(get_db)) -> Reservati
     if not user:
         raise HTTPException(404, "User not found")
 
-    starts = req.starts_at
+    # Clients send ISO-8601 with a `Z` offset; everything below (and the DB)
+    # works in naive UTC, so normalise once, here.
+    starts = to_naive_utc(req.starts_at).replace(second=0, microsecond=0)
     ends = starts + timedelta(hours=req.hours)
+
+    if starts < utcnow() - timedelta(minutes=5):
+        raise HTTPException(400, "Termin je u prošlosti — odaberite budući slot.")
 
     overlapping = db.execute(
         select(Reservation).where(

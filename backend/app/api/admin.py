@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
@@ -16,6 +15,7 @@ from ..db.models import (
     User,
 )
 from ..db.session import get_db
+from ..timeutil import day_start, days_ago
 from ..engine.schema import (
     AdminKpis,
     AdminStats,
@@ -29,6 +29,17 @@ from ..engine.schema import (
 
 SEVERITY_PRIORITY = {"low": 25, "medium": 50, "high": 75, "critical": 95}
 
+# Severity weights for the cleanliness score. 30 weighted points (e.g. five
+# critical reports, or fifteen medium ones) drags a location down to 0.
+SEVERITY_WEIGHT = {"low": 1, "medium": 2, "high": 4, "critical": 6}
+CLEANLINESS_FLOOR = 30
+
+
+def cleanliness_score(breakdown: dict[str, int]) -> int:
+    """0-100, where 100 = no reports at all and 0 = heavily reported."""
+    weighted = sum(SEVERITY_WEIGHT[sev] * n for sev, n in breakdown.items())
+    return max(0, 100 - int(round(weighted * 100 / CLEANLINESS_FLOOR)))
+
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -39,8 +50,7 @@ def kpis(db: Session = Depends(get_db)) -> AdminKpis:
     citizens = db.execute(select(func.count(User.id)).where(User.role == "citizen")).scalar() or 0
     open_issues = db.execute(select(func.count(Issue.id)).where(Issue.status == "open")).scalar() or 0
 
-    today = datetime.utcnow().date()
-    start = datetime(today.year, today.month, today.day)
+    start = day_start()
     resolved_today = db.execute(
         select(func.count(Issue.id)).where(Issue.status == "resolved", Issue.updated_at >= start)
     ).scalar() or 0
@@ -76,7 +86,8 @@ def kpis(db: Session = Depends(get_db)) -> AdminKpis:
 @router.get("/stats", response_model=AdminStats)
 def stats(days: int = 14, db: Session = Depends(get_db)) -> AdminStats:
     """Analytics for the admin /statistika dashboard."""
-    since = datetime.utcnow() - timedelta(days=days)
+    days = max(1, min(days, 365))
+    since = days_ago(days)
 
     # ── Parking heatmap (7 dow × 24 hour grid)
     parking_events = list(db.execute(
@@ -135,16 +146,7 @@ def stats(days: int = 14, db: Session = Depends(get_db)) -> AdminStats:
         breakdown = {s: int(sev_counts.get(s, 0)) for s in ("low", "medium", "high", "critical")}
         avg_prio = sum(it.priority_score for it in items) / len(items)
         top_cat = Counter(it.category for it in items).most_common(1)[0][0]
-        # cleanliness_score: lower is dirtier; weight critical/high higher
-        weighted = sum(
-            breakdown["low"] * 1
-            + breakdown["medium"] * 2
-            + breakdown["high"] * 4
-            + breakdown["critical"] * 6
-            for _ in [0]
-        )
-        # cap so 30+ weighted points = score 0; 0 weighted points = score 100
-        cleanliness = max(0, 100 - int(round(weighted * 100 / 30)))
+        cleanliness = cleanliness_score(breakdown)
         stats_items.append(LocationStat(
             location=loc,
             count=len(items),
