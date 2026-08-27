@@ -12,6 +12,7 @@ __pycache__/
 # Node / Next
 node_modules/
 .next/
+*.tsbuildinfo
 *.log
 .next-build-info
 
@@ -20,3 +21,6 @@ node_modules/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local notes
+*.local.md
