@@ -1,5 +1,12 @@
 import type { Config } from "tailwindcss";
 
+/**
+ * Smart Žnjan design tokens.
+ *
+ * Identity palette is white · yellow · black. Two semantic colours (danger red,
+ * ok green) are allowed *only* for status meaning (kritično / riješeno) — never
+ * decoratively. No blues, violets or oranges anywhere.
+ */
 const config: Config = {
   darkMode: "class",
   content: [
@@ -10,91 +17,90 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: [
-          "ui-sans-serif",
-          "-apple-system",
-          "system-ui",
-          "BlinkMacSystemFont",
-          "Segoe UI",
-          "Inter",
-          "sans-serif",
-        ],
+        sans: ["var(--font-body)", "ui-sans-serif", "system-ui", "sans-serif"],
+        display: ["var(--font-display)", "var(--font-body)", "ui-sans-serif", "sans-serif"],
       },
       colors: {
-        // Smart Žnjan palette — strogo 3 boje: bijela, žuta, crna.
-        // Token names `ink`/`teal`/`coral`/`sand` su zadržani zbog kompatibilnosti
-        // s postojećim klasama. Coral i sand sad mapiraju u istu žutu/bijelu
-        // pa nigdje u UI-u nema ni narančaste ni plave.
+        /* Neutrals — near-black to white, very slightly cool. */
         ink: {
-          50:  "#ffffff",
-          100: "#f5f5f5",
-          200: "#e0e0e0",
-          300: "#b3b3b3",
-          400: "#808080",
-          500: "#555555",
-          600: "#333333",
-          700: "#1a1a1a",
-          800: "#0d0d0d",
-          900: "#050505",
-          950: "#000000",
+          50: "#f8f9fa",
+          100: "#eceef1",
+          200: "#d3d7de",
+          300: "#a8aeb9",
+          400: "#8d949f",
+          500: "#787f8a",
+          600: "#4a4f58",
+          700: "#262a31",
+          800: "#181b20",
+          900: "#0e1013",
+          950: "#050608",
         },
-        teal: {
-          200: "#cdbe8a",
-          300: "#b5a064",
-          400: "#998650",
-          500: "#7c6c40",
-          600: "#615432",
-          700: "#3f3621",
+        /* Accent — Mediterranean sun. `sun-400` is the workhorse. */
+        sun: {
+          100: "#fff7d6",
+          200: "#ffeda3",
+          300: "#ffe066",
+          400: "#ffd028",
+          500: "#f5bd00",
+          600: "#c99a00",
+          700: "#8f6d00",
+          800: "#5c4600",
         },
-        coral: {
-          400: "#998650",
-          500: "#7c6c40",
+        /* Status only. */
+        danger: {
+          300: "#ff9a9d",
+          400: "#ff6b70",
+          500: "#e8484e",
+          600: "#b32a30",
         },
-        sand: {
-          200: "#ffffff",
-          300: "#f5f5f5",
+        ok: {
+          300: "#8fe8c0",
+          400: "#4fd6a0",
+          500: "#26b382",
+          600: "#178060",
         },
       },
+      /* Every shadow carries an offset and a soft blur - no zero-offset halos. */
       boxShadow: {
-        glow: "0 0 24px rgba(255, 212, 0, 0.30)",
-        "glow-lg": "0 0 60px rgba(255, 184, 0, 0.22)",
-        card: "0 6px 28px -10px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 224, 102, 0.10)",
+        card: "0 1px 0 0 rgba(255,255,255,0.05) inset, 0 10px 24px -16px rgba(0,0,0,0.9)",
+        lift: "0 1px 0 0 rgba(255,255,255,0.07) inset, 0 20px 44px -24px rgba(0,0,0,0.95)",
+        sun: "0 10px 26px -14px rgba(245, 189, 0, 0.55)",
       },
       keyframes: {
         "fade-in": {
-          from: { opacity: "0", transform: "translateY(6px)" },
-          to: { opacity: "1", transform: "translateY(0)" },
+          from: { opacity: "0" },
+          to: { opacity: "1" },
         },
         "slide-up": {
-          from: { opacity: "0", transform: "translateY(14px)" },
+          from: { opacity: "0", transform: "translateY(10px)" },
           to: { opacity: "1", transform: "translateY(0)" },
         },
-        "pulse-glow": {
-          "0%, 100%": { boxShadow: "0 0 14px 1px rgba(255, 212, 0, 0.22)" },
-          "50%":      { boxShadow: "0 0 20px 2px rgba(255, 184, 0, 0.36)" },
+        "scale-in": {
+          from: { opacity: "0", transform: "scale(0.96)" },
+          to: { opacity: "1", transform: "scale(1)" },
+        },
+        "toast-in": {
+          from: { opacity: "0", transform: "translateY(12px) scale(0.98)" },
+          to: { opacity: "1", transform: "translateY(0) scale(1)" },
         },
         shimmer: {
-          "0%": { backgroundPosition: "-200% 0" },
-          "100%": { backgroundPosition: "200% 0" },
+          "100%": { transform: "translateX(100%)" },
         },
-        "wave-slow": {
-          "0%": { transform: "translateX(0) translateY(0)" },
-          "50%": { transform: "translateX(-20px) translateY(-6px)" },
-          "100%": { transform: "translateX(0) translateY(0)" },
+        "pulse-ring": {
+          "0%, 100%": { opacity: "0.55" },
+          "50%": { opacity: "1" },
         },
       },
       animation: {
-        "fade-in": "fade-in 260ms cubic-bezier(0.4, 0, 0.2, 1) both",
-        "slide-up": "slide-up 320ms cubic-bezier(0.4, 0, 0.2, 1) both",
-        "pulse-glow": "pulse-glow 4s ease-in-out infinite",
-        shimmer: "shimmer 2.6s linear infinite",
-        "wave-slow": "wave-slow 16s ease-in-out infinite",
+        "fade-in": "fade-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both",
+        "slide-up": "slide-up 320ms cubic-bezier(0.16, 1, 0.3, 1) both",
+        "scale-in": "scale-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both",
+        "toast-in": "toast-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both",
+        shimmer: "shimmer 1.6s infinite",
+        "pulse-ring": "pulse-ring 3.2s ease-in-out infinite",
       },
-      backgroundImage: {
-        "gradient-night":
-          "radial-gradient(at 18% 4%, rgba(255, 212, 0, 0.18) 0px, transparent 45%), radial-gradient(at 85% 0%, rgba(255, 184, 0, 0.20) 0px, transparent 55%), radial-gradient(at 92% 92%, rgba(255, 224, 102, 0.14) 0px, transparent 55%), linear-gradient(180deg, #050505 0%, #000000 100%)",
-        shimmer:
-          "linear-gradient(110deg, rgba(255,224,102,0) 0%, rgba(255,224,102,0.22) 45%, rgba(255,224,102,0) 100%)",
+      transitionTimingFunction: {
+        out: "cubic-bezier(0.16, 1, 0.3, 1)",
       },
     },
   },

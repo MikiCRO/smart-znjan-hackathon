@@ -2,110 +2,320 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ─────────────────────────────────────────────────────────── Design tokens */
+
 :root {
-  --background: #000000;
-  --foreground: #ffffff;
-  --muted: #b3b3b3;
-  --teal: #ffd400;
+  --bg: #050608;
+  --bg-elevated: #0e1013;
+  --fg: #f8f9fa;
+  --fg-muted: #a8aeb9;
+  --accent: #ffd028;
+  --accent-strong: #f5bd00;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.16);
+
+  color-scheme: dark;
 }
 
-html, body {
-  background: var(--background);
-  color: var(--foreground);
-  font-feature-settings: "rlig" 1, "calt" 1, "ss01" 1;
-  -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--fg);
+    font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "calt" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    min-height: 100dvh;
+  }
+
+  /* Page-wide ambience: two soft sun washes over near-black. Cheap (no image,
+     no blur filter) so it never costs a repaint on scroll. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    background:
+      radial-gradient(90rem 44rem at 12% -12%, rgba(255, 208, 40, 0.10), transparent 62%),
+      radial-gradient(70rem 40rem at 100% 0%, rgba(255, 208, 40, 0.06), transparent 58%),
+      linear-gradient(180deg, #090a0d 0%, #050608 45%, #040507 100%);
+  }
+
+  /* Fine grain — kills the banding you otherwise get on large dark gradients. */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.32;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.35'/%3E%3C/svg%3E");
+  }
+
+  ::selection {
+    background: rgba(255, 208, 40, 0.30);
+    color: #050608;
+  }
+
+  /* The caret and underline are part of the design system too. */
+  input,
+  textarea,
+  [contenteditable] {
+    caret-color: var(--accent);
+  }
+
+  a {
+    text-underline-offset: 0.22em;
+    text-decoration-thickness: from-font;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display), ui-sans-serif, sans-serif;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 10px;
+  }
+
+  /* Number-heavy UI reads better with lining figures everywhere. */
+  input[type="number"],
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Range input, styled once, used by lighting/irrigation controls. */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 22px;
+    background: transparent;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      var(--accent) 0%,
+      var(--accent) var(--range-pct, 50%),
+      rgba(255, 255, 255, 0.10) var(--range-pct, 50%),
+      rgba(255, 255, 255, 0.10) 100%
+    );
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 16px;
+    width: 16px;
+    margin-top: -5px;
+    border-radius: 999px;
+    background: #fff;
+    border: 2px solid var(--accent);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+  input[type="range"]:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Firefox */
+  input[type="range"]::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.10);
+  }
+  input[type="range"]::-moz-range-progress {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  input[type="range"]::-moz-range-thumb {
+    height: 14px;
+    width: 14px;
+    border-radius: 999px;
+    background: #fff;
+    border: 2px solid var(--accent);
+  }
+
+  /* Native pickers on dark surfaces */
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: invert(1) brightness(1.6);
+    opacity: 0.55;
+    cursor: pointer;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator:hover,
+  input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+  }
 }
 
-body {
-  background-image:
-    linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.45) 55%, rgba(0, 0, 0, 0.80) 100%),
-    url("/znjan3.jpg");
-  background-size: cover;
-  background-position: center center;
-  background-repeat: no-repeat;
-  background-attachment: fixed;
-}
+/* ────────────────────────────────────────────────────────────── Components */
 
-/* Glass card surface — used by Card primitive.
-   Tinted black + heavy backdrop blur so text stays legible over the photo. */
 @layer components {
-  .glass {
-    @apply bg-black/40 border border-white/15 backdrop-blur-2xl;
+  /* Base surface for every card / panel. Solid enough that photography or
+     gradients behind it never fight the text. */
+  .surface {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.018) 100%),
+      #0b0c0f;
+    border: 1px solid var(--line);
     box-shadow:
-      0 10px 36px -10px rgba(0, 0, 0, 0.70),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.05),
+      0 12px 30px -22px rgba(0, 0, 0, 0.95);
   }
 
-  .glass-hover {
-    @apply transition-all duration-300;
-    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Only for surfaces that genuinely sit over moving content or photography. */
+  .surface-over {
+    background: rgba(8, 9, 12, 0.72);
+    border: 1px solid var(--line);
+    backdrop-filter: blur(16px) saturate(125%);
+    -webkit-backdrop-filter: blur(16px) saturate(125%);
   }
-  .glass-hover:hover {
-    @apply bg-black/50 border-white/25;
+
+  .surface-interactive {
+    transition:
+      transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 260ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .surface-interactive:hover {
+    border-color: var(--line-strong);
     transform: translateY(-2px);
     box-shadow:
-      0 18px 48px -12px rgba(0, 0, 0, 0.75),
-      0 0 28px rgba(255, 212, 0, 0.28),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.07),
+      0 26px 52px -26px rgba(0, 0, 0, 0.98);
   }
 
-  .teal-glow {
-    box-shadow: 0 0 24px rgba(255, 212, 0, 0.40), 0 0 60px rgba(255, 184, 0, 0.20);
+  /* Selected state for pickable cards (parking lot, court, …). */
+  .surface-selected {
+    border-color: rgba(255, 208, 40, 0.6);
+    background:
+      linear-gradient(180deg, rgba(255, 208, 40, 0.07) 0%, rgba(255, 208, 40, 0.02) 100%),
+      #0d0e11;
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+      0 16px 34px -24px rgba(245, 189, 0, 0.45);
   }
 
-  .text-balance { text-wrap: balance; }
+  /* The page's one authored moment: the hero photograph settles into place
+     from an already-visible state. Everything else stays still. */
+  .hero-settle {
+    animation: hero-settle 1500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @keyframes hero-settle {
+    from {
+      transform: scale(1.06);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+
+  /* Hairline divider that fades at both ends. */
+  .rule {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  /* Skeleton loading block. */
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.07),
+      transparent
+    );
+    animation: shimmer 1.6s infinite;
+  }
+  @keyframes shimmer {
+    100% {
+      transform: translateX(100%);
+    }
+  }
+
+  /* Horizontal scrollers (nav, filter rows) fade instead of hard-cutting. */
+  .scroll-fade-x {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
-/* Sun reflection — subtle warm sheen on the page top */
-.sea-sheen {
-  position: fixed;
-  inset: 0 0 auto 0;
-  height: 220px;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 50% 0%, rgba(255, 212, 0, 0.22) 0%, transparent 70%);
-  filter: blur(6px);
-  z-index: 0;
-}
+/* ──────────────────────────────────────────────────────────────── Scrollbar */
 
-/* Scrollbar */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: transparent; }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 208, 40, 0.28) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 212, 0, 0.22);
-  border-radius: 10px;
+  background: rgba(255, 208, 40, 0.22);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
-::-webkit-scrollbar-thumb:hover { background: rgba(255, 184, 0, 0.40); }
-
-/* Skeleton shimmer (used in loading states) */
-.shimmer {
-  background: linear-gradient(110deg, rgba(255,224,102,0.06) 8%, rgba(255,224,102,0.22) 18%, rgba(255,224,102,0.06) 33%);
-  background-size: 200% 100%;
-  animation: shimmer 1.6s linear infinite;
-}
-@keyframes shimmer {
-  to { background-position: -200% 0; }
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 208, 40, 0.45);
+  background-clip: content-box;
 }
 
-/* Slow Ken-Burns zoom on the hero video. Monotonic + no translate to avoid
-   any perceptible wobble — the alternate direction handles the loop. */
-@keyframes hero-pan {
-  from { transform: scale(1.04); }
-  to   { transform: scale(1.10); }
-}
+/* ─────────────────────────────────────────────────────── Reduced motion */
 
-/* Focus ring tuned for dark glass */
-:focus-visible {
-  outline: 2px solid rgba(255, 212, 0, 0.85);
-  outline-offset: 2px;
-  border-radius: 8px;
-}
-
-/* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 1ms !important;
-    transition-duration: 1ms !important;
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

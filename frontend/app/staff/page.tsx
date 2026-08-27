@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   CheckCircle2,
   Clock,
-  Loader2,
+  ImageIcon,
   MapPin,
   Megaphone,
   PencilLine,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
   Wrench,
   X,
@@ -21,281 +22,433 @@ import {
   Button,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
+  EmptyState,
+  Field,
   Input,
+  Metric,
+  Modal,
+  PageHeader,
   Pill,
+  PillGroup,
+  Ring,
   Select,
+  SkeletonCard,
 } from "@/components/ui";
-import { api } from "@/lib/api";
+import { useToast } from "@/components/toast";
+import { api, errorMessage } from "@/lib/api";
+import { useResource } from "@/lib/use-resource";
+import { SEVERITY_TONE, STATUS_TONE } from "@/lib/tone";
 import type { Issue, IssueSeverity, IssueStatus } from "@/lib/types";
-import { cn, relativeTime } from "@/lib/utils";
+import {
+  CATEGORY_LABEL,
+  SEVERITY_LABEL,
+  STATUS_LABEL,
+  cn,
+  formatDateTime,
+  relativeTime,
+} from "@/lib/utils";
 
-const SEVERITY_TONE: Record<IssueSeverity, "neutral" | "info" | "warning" | "critical"> = {
-  low: "neutral",
-  medium: "info",
-  high: "warning",
-  critical: "critical",
-};
-
-const STATUS_LABEL: Record<IssueStatus, string> = {
-  open: "Otvorene",
-  in_progress: "U radu",
-  resolved: "Riješeno",
-};
-
-const ISSUE_CATEGORIES = [
-  "smeće", "rasvjeta", "vandalizam", "infrastruktura", "zelenilo",
-  "voda", "parking", "buka", "životinje", "ostalo",
-] as const;
-
-const SEVERITY_OPTIONS: IssueSeverity[] = ["low", "medium", "high", "critical"];
-
+const CATEGORIES = Object.keys(CATEGORY_LABEL);
+const SEVERITIES: IssueSeverity[] = ["low", "medium", "high", "critical"];
 const STATUS_ICON: Record<IssueStatus, React.ComponentType<{ className?: string }>> = {
   open: Megaphone,
   in_progress: Wrench,
   resolved: CheckCircle2,
 };
 
+type Filter = IssueStatus | "all";
+type SortKey = "priority" | "newest";
 type OverrideDraft = { category: string; severity: IssueSeverity; note: string };
 
 export default function StaffQueue() {
-  const [issues, setIssues] = useState<Issue[] | null>(null);
-  const [filter, setFilter] = useState<IssueStatus | "all">("open");
+  const toast = useToast();
+  const issues = useResource(() => api.listIssues(), []);
+
+  const [filter, setFilter] = useState<Filter>("open");
+  const [sort, setSort] = useState<SortKey>("priority");
+  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<OverrideDraft>({ category: "ostalo", severity: "medium", note: "" });
-  const [flash, setFlash] = useState<string | null>(null);
-
-  async function load() {
-    try {
-      const data = await api.listIssues();
-      setIssues(data);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  useEffect(() => { void load(); }, []);
+  const [photo, setPhoto] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     const c = { open: 0, in_progress: 0, resolved: 0, all: 0 };
-    (issues ?? []).forEach((i) => { c[i.status]++; c.all++; });
+    for (const i of issues.data ?? []) {
+      c[i.status] += 1;
+      c.all += 1;
+    }
     return c;
-  }, [issues]);
+  }, [issues.data]);
 
-  const filtered = useMemo(() => {
-    if (!issues) return [];
-    return filter === "all" ? issues : issues.filter((i) => i.status === filter);
-  }, [issues, filter]);
+  const stats = useMemo(() => {
+    const list = issues.data ?? [];
+    const open = list.filter((i) => i.status !== "resolved");
+    const critical = open.filter((i) => i.severity === "critical").length;
+    const avgPriority = open.length
+      ? Math.round(open.reduce((s, i) => s + i.priority_score, 0) / open.length)
+      : 0;
+    return { open: open.length, critical, avgPriority, resolved: counts.resolved };
+  }, [issues.data, counts.resolved]);
 
-  async function transition(id: string, status: IssueStatus) {
-    setBusy(id + status);
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let list = (issues.data ?? []).filter((i) => filter === "all" || i.status === filter);
+    if (q) {
+      list = list.filter((i) =>
+        [i.description, i.location_hint, i.category, i.suggested_department, i.ai_summary]
+          .join(" ")
+          .toLowerCase()
+          .includes(q),
+      );
+    }
+    return [...list].sort((a, b) =>
+      sort === "priority"
+        ? b.priority_score - a.priority_score ||
+          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        : new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
+  }, [issues.data, filter, query, sort]);
+
+  /** Swap one issue in place — avoids a full refetch after every action. */
+  function replace(updated: Issue) {
+    issues.setData((prev) => (prev ?? []).map((i) => (i.id === updated.id ? updated : i)));
+  }
+
+  async function transition(issue: Issue, status: IssueStatus) {
+    setBusy(issue.id + status);
     try {
-      await api.updateIssueStatus(id, status);
-      await load();
+      replace(await api.updateIssueStatus(issue.id, status));
+      toast.ok(
+        status === "resolved" ? "Prijava riješena" : "Prijava preuzeta",
+        issue.location_hint || issue.description.slice(0, 60),
+      );
     } catch (e) {
-      setError(String(e));
+      toast.error("Promjena statusa nije prošla", errorMessage(e));
     } finally {
       setBusy(null);
     }
   }
 
-  async function reclassify(id: string) {
-    setBusy(id + "rc");
+  async function reclassify(issue: Issue) {
+    setBusy(issue.id + "rc");
     try {
-      await api.reclassify(id);
-      await load();
+      const updated = await api.reclassify(issue.id);
+      replace(updated);
+      toast.info(
+        "Reklasificirano",
+        `${CATEGORY_LABEL[updated.category] ?? updated.category} · ${SEVERITY_LABEL[updated.severity]} · prioritet ${updated.priority_score}`,
+      );
     } catch (e) {
-      setError(String(e));
+      toast.error("Reklasifikacija nije uspjela", errorMessage(e));
     } finally {
       setBusy(null);
     }
   }
 
-  function startEdit(i: Issue) {
-    setEditing(i.id);
-    setDraft({ category: i.category, severity: i.severity, note: "" });
-  }
-
-  async function saveOverride(id: string) {
-    setBusy(id + "ov");
+  async function saveOverride(issue: Issue) {
+    setBusy(issue.id + "ov");
     try {
-      await api.overrideIssue(id, draft);
+      replace(await api.overrideIssue(issue.id, draft));
       setEditing(null);
-      setFlash(id);
-      setTimeout(() => setFlash((curr) => (curr === id ? null : curr)), 2500);
-      await load();
+      toast.ok("Ispravak spremljen", "AI će ga koristiti u sljedećoj klasifikaciji.");
     } catch (e) {
-      setError(String(e));
+      toast.error("Ispravak nije spremljen", errorMessage(e));
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      <header className="flex items-end justify-between gap-4 flex-wrap">
-        <div>
-          <Badge tone="ai" className="mb-3"><Sparkles className="h-3 w-3" /> AI triage</Badge>
-          <h1 className="text-3xl font-semibold text-ink-50 tracking-tight">Komunalne prijave — queue</h1>
-          <p className="text-sm text-ink-200/80 mt-1">Sortirano po prioritetu (AI score). Klikni za prijelaz stanja.</p>
-        </div>
-        <Button variant="secondary" onClick={load}><RefreshCw className="h-4 w-4" /> Osvježi</Button>
-      </header>
+    <div className="space-y-7">
+      <PageHeader
+        title="Komunalne prijave — queue"
+        description="Sortirano po AI prioritetu. Ispravci klasifikacije vraćaju se modelu kao primjeri."
+        actions={
+          <Button variant="secondary" size="sm" loading={issues.refreshing} onClick={() => void issues.reload()}>
+            <RefreshCw className="h-3.5 w-3.5" /> Osvježi
+          </Button>
+        }
+      />
 
-      {error && <Banner tone="critical">{error}</Banner>}
+      {issues.error && <Banner tone="danger">{issues.error}</Banner>}
 
-      <div className="flex flex-wrap gap-2">
-        {(["open", "in_progress", "resolved", "all"] as const).map((s) => {
-          const c = s === "all" ? counts.all : counts[s];
-          const label = s === "all" ? "Sve" : STATUS_LABEL[s];
-          return (
-            <Pill key={s} active={filter === s} onClick={() => setFilter(s)}>
-              {label} <span className="ml-1.5 text-ink-200/70">·</span> <span className="tabular-nums">{c}</span>
-            </Pill>
-          );
-        })}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Metric label="Aktivnih prijava" value={stats.open} loading={issues.loading} />
+        <Metric
+          label="Kritičnih"
+          value={stats.critical}
+          tone={stats.critical > 0 ? "danger" : "neutral"}
+          loading={issues.loading}
+        />
+        <Metric label="Prosječan prioritet" value={stats.avgPriority} tone="accent" loading={issues.loading} />
+        <Metric label="Riješeno" value={stats.resolved} tone="ok" loading={issues.loading} />
       </div>
 
-      {!issues && <div className="flex items-center gap-2 text-ink-200"><Loader2 className="h-4 w-4 animate-spin" /> Učitavam queue…</div>}
+      {/* Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PillGroup>
+          {(["open", "in_progress", "resolved", "all"] as Filter[]).map((s) => (
+            <Pill
+              key={s}
+              active={filter === s}
+              onClick={() => setFilter(s)}
+              count={s === "all" ? counts.all : counts[s]}
+            >
+              {s === "all" ? "Sve" : STATUS_LABEL[s]}
+            </Pill>
+          ))}
+        </PillGroup>
 
-      <div className="grid lg:grid-cols-2 gap-4">
-        {filtered.map((i) => {
-          const StatusIcon = STATUS_ICON[i.status];
-          return (
-            <Card key={i.id} className={cn("animate-fade-in", flash === i.id && "ring-2 ring-teal-400/60 shadow-glow")}>
-              <CardHeader className="flex flex-row items-start justify-between gap-3">
-                <div className="flex-1">
-                  <CardTitle className="flex items-center gap-2 flex-wrap">
-                    <Badge tone={SEVERITY_TONE[i.severity]}>{i.severity}</Badge>
-                    <Badge tone="teal">{i.category}</Badge>
-                    <span className="text-xs font-normal text-ink-200/70">prioritet {i.priority_score}/100</span>
-                    {i.ai_grounded && <Badge tone="ai">Claude</Badge>}
-                  </CardTitle>
-                  <div className="flex items-center gap-3 text-xs text-ink-200/70 mt-2">
-                    {i.location_hint && (<span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" /> {i.location_hint}</span>)}
-                    <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" /> {relativeTime(i.created_at)}</span>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-500" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Traži po opisu, lokaciji…"
+              aria-label="Pretraga prijava"
+              className="h-9 w-56 pl-8 text-xs"
+            />
+          </div>
+          <Select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            aria-label="Sortiranje"
+            className="h-9 w-40 text-xs"
+          >
+            <option value="priority">Po prioritetu</option>
+            <option value="newest">Najnovije prvo</option>
+          </Select>
+        </div>
+      </div>
+
+      {/* Queue */}
+      {issues.loading ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <SkeletonCard lines={5} />
+          <SkeletonCard lines={5} />
+        </div>
+      ) : visible.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<CheckCircle2 className="h-6 w-6 text-ok-400" />}
+            title={query ? "Nema rezultata pretrage" : "Queue je prazan"}
+            description={
+              query
+                ? "Promijeni upit ili očisti pretragu."
+                : "Nema prijava u ovom filteru — sve je obrađeno."
+            }
+            action={
+              query ? (
+                <Button variant="secondary" onClick={() => setQuery("")}>
+                  Očisti pretragu
+                </Button>
+              ) : undefined
+            }
+          />
+        </Card>
+      ) : (
+        <div className="grid items-start gap-4 xl:grid-cols-2">
+          {visible.map((issue) => {
+            const StatusIcon = STATUS_ICON[issue.status];
+            const isEditing = editing === issue.id;
+
+            return (
+              <Card key={issue.id} className={cn(isEditing && "surface-selected")}>
+                <CardContent className="space-y-4 pt-5">
+                  {/* Head */}
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={SEVERITY_TONE[issue.severity]}>
+                          {SEVERITY_LABEL[issue.severity]}
+                        </Badge>
+                        <Badge tone="accent">{CATEGORY_LABEL[issue.category] ?? issue.category}</Badge>
+                        <Badge tone={STATUS_TONE[issue.status]}>
+                          <StatusIcon className="h-3 w-3" /> {STATUS_LABEL[issue.status]}
+                        </Badge>
+                        {issue.ai_grounded ? (
+                          <Badge tone="ai">Claude</Badge>
+                        ) : (
+                          <Badge tone="neutral">ručno</Badge>
+                        )}
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-400">
+                        {issue.location_hint && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3 w-3" /> {issue.location_hint}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1" title={formatDateTime(issue.created_at)}>
+                          <Clock className="h-3 w-3" /> {relativeTime(issue.created_at)}
+                        </span>
+                      </div>
+                    </div>
+                    <Ring
+                      value={issue.priority_score}
+                      size={52}
+                      label={`AI prioritet ${issue.priority_score} od 100`}
+                    />
                   </div>
-                </div>
-                <PriorityRing score={i.priority_score} />
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {i.photo_data_url && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={i.photo_data_url} alt="" className="rounded-xl border border-white/10 max-h-44 w-full object-cover" />
-                )}
-                <p className="text-sm text-ink-100">{i.description}</p>
-                <div className="rounded-xl bg-violet-400/10 border border-violet-300/20 px-3 py-2 text-xs text-violet-100">
-                  <strong className="text-violet-200">AI sažetak:</strong> {i.ai_summary}<br />
-                  <span className="text-ink-200/80">Usmjereno: {i.suggested_department}</span>
-                </div>
-                {editing === i.id && (
-                  <div className="rounded-xl border border-teal-300/30 bg-teal-400/[0.05] p-3 space-y-3 animate-slide-up">
-                    <div className="flex items-center gap-2 text-xs text-teal-200">
-                      <PencilLine className="h-3.5 w-3.5" /> Ispravak AI klasifikacije — bit će ubačen kao primjer u sljedeću Claude analizu.
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] uppercase tracking-wider text-ink-200/70 mb-1 block">Kategorija</label>
-                        <Select value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })}>
-                          {ISSUE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                        </Select>
-                      </div>
-                      <div>
-                        <label className="text-[10px] uppercase tracking-wider text-ink-200/70 mb-1 block">Ozbiljnost</label>
-                        <Select value={draft.severity} onChange={(e) => setDraft({ ...draft, severity: e.target.value as IssueSeverity })}>
-                          {SEVERITY_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
-                        </Select>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="text-[10px] uppercase tracking-wider text-ink-200/70 mb-1 block">Napomena za AI (opcionalno)</label>
-                      <Input
-                        value={draft.note}
-                        onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-                        placeholder="Npr. 'curenje vode iz kontejnera = obično je puknuta cijev ispod, ne smeće.'"
+
+                  <p className="text-sm leading-relaxed text-ink-100">{issue.description}</p>
+
+                  {issue.photo_data_url && (
+                    <button
+                      type="button"
+                      onClick={() => setPhoto(issue.photo_data_url)}
+                      className="group relative block w-full overflow-hidden rounded-xl border border-white/10"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={issue.photo_data_url}
+                        alt="Fotografija prijave"
+                        className="max-h-44 w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                       />
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
-                        <X className="h-3.5 w-3.5" /> Odustani
-                      </Button>
-                      <Button size="sm" disabled={busy === i.id + "ov"} onClick={() => saveOverride(i.id)}>
-                        {busy === i.id + "ov" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                        Spremi ispravak
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-ink-950/80 px-2 py-1 text-[10px] text-ink-100 backdrop-blur">
+                        <ImageIcon className="h-3 w-3" /> Povećaj
+                      </span>
+                    </button>
+                  )}
 
-                {flash === i.id && (
-                  <div className="text-xs text-teal-200 flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" /> Ispravak spremljen — AI će ga koristiti u sljedećoj klasifikaciji.
+                  {/* AI summary */}
+                  <div className="rounded-xl border border-sun-400/20 bg-sun-400/[0.06] px-3.5 py-3 text-[13px] leading-relaxed">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-sun-300">
+                      <Sparkles className="h-3 w-3" /> AI sažetak
+                    </div>
+                    <p className="mt-1.5 text-ink-100">{issue.ai_summary}</p>
+                    <p className="mt-1.5 text-ink-400">
+                      Usmjereno: <span className="text-ink-200">{issue.suggested_department}</span>
+                    </p>
                   </div>
-                )}
 
-                <div className="flex items-center justify-between gap-2 pt-2 flex-wrap">
-                  <div className="flex items-center gap-2 text-xs text-ink-200/70">
-                    <StatusIcon className="h-3.5 w-3.5" /> {STATUS_LABEL[i.status]}
-                  </div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {editing !== i.id && (
-                      <Button size="sm" variant="ghost" onClick={() => startEdit(i)}>
-                        <PencilLine className="h-3.5 w-3.5 text-teal-300" /> Ispravi AI
+                  {/* Override editor */}
+                  {isEditing && (
+                    <div className="space-y-3 rounded-xl border border-sun-400/30 bg-sun-400/[0.05] p-4">
+                      <p className="flex items-center gap-1.5 text-xs text-sun-200">
+                        <PencilLine className="h-3.5 w-3.5" />
+                        Ispravak ide u sljedeću Claude analizu kao stručni primjer.
+                      </p>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="Kategorija">
+                          {(p) => (
+                            <Select
+                              {...p}
+                              value={draft.category}
+                              onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                            >
+                              {CATEGORIES.map((c) => (
+                                <option key={c} value={c}>
+                                  {CATEGORY_LABEL[c]}
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+                        </Field>
+                        <Field label="Ozbiljnost">
+                          {(p) => (
+                            <Select
+                              {...p}
+                              value={draft.severity}
+                              onChange={(e) =>
+                                setDraft({ ...draft, severity: e.target.value as IssueSeverity })
+                              }
+                            >
+                              {SEVERITIES.map((s) => (
+                                <option key={s} value={s}>
+                                  {SEVERITY_LABEL[s]}
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+                        </Field>
+                      </div>
+                      <Field label="Napomena za AI (opcionalno)">
+                        {(p) => (
+                          <Input
+                            {...p}
+                            value={draft.note}
+                            placeholder="Npr. curenje kod kontejnera je obično puknuta cijev, ne smeće."
+                            onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
+                          <X className="h-3.5 w-3.5" /> Odustani
+                        </Button>
+                        <Button
+                          size="sm"
+                          loading={busy === issue.id + "ov"}
+                          onClick={() => void saveOverride(issue)}
+                        >
+                          <Save className="h-3.5 w-3.5" /> Spremi ispravak
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Actions */}
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.07] pt-3">
+                    {!isEditing && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditing(issue.id);
+                          setDraft({ category: issue.category, severity: issue.severity, note: "" });
+                        }}
+                      >
+                        <PencilLine className="h-3.5 w-3.5 text-sun-400" /> Ispravi AI
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" disabled={busy === i.id + "rc"} onClick={() => reclassify(i.id)}>
-                      {busy === i.id + "rc" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-teal-300" />}
-                      Reklasificiraj
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={busy === issue.id + "rc"}
+                      onClick={() => void reclassify(issue)}
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-sun-400" /> Reklasificiraj
                     </Button>
-                    {i.status === "open" && (
-                      <Button size="sm" variant="secondary" disabled={busy === i.id + "in_progress"} onClick={() => transition(i.id, "in_progress")}>
+                    {issue.status === "open" && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={busy === issue.id + "in_progress"}
+                        onClick={() => void transition(issue, "in_progress")}
+                      >
                         <Wrench className="h-3.5 w-3.5" /> Preuzmi
                       </Button>
                     )}
-                    {i.status !== "resolved" && (
-                      <Button size="sm" disabled={busy === i.id + "resolved"} onClick={() => transition(i.id, "resolved")}>
+                    {issue.status !== "resolved" && (
+                      <Button
+                        size="sm"
+                        loading={busy === issue.id + "resolved"}
+                        onClick={() => void transition(issue, "resolved")}
+                      >
                         <CheckCircle2 className="h-3.5 w-3.5" /> Riješi
                       </Button>
                     )}
-                    {i.status === "resolved" && (
-                      <Badge tone="success" className="px-3 py-1"><CheckCircle2 className="h-3 w-3" /> Završeno</Badge>
+                    {issue.status === "resolved" && (
+                      <Badge tone="ok">
+                        <CheckCircle2 className="h-3 w-3" /> Završeno
+                      </Badge>
                     )}
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
-
-      {filtered.length === 0 && issues && (
-        <Card><CardContent className="text-center text-ink-200/70 py-10">Nema prijava u ovom filteru.</CardContent></Card>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
       )}
-    </div>
-  );
-}
 
-function PriorityRing({ score }: { score: number }) {
-  const pct = Math.max(0, Math.min(100, score));
-  const hue = pct < 40 ? 160 : pct < 75 ? 45 : 0;
-  return (
-    <div className="relative h-12 w-12 flex items-center justify-center">
-      <svg className="absolute inset-0" viewBox="0 0 36 36">
-        <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="3" />
-        <circle
-          cx="18" cy="18" r="15"
-          fill="none"
-          stroke={`hsl(${hue} 70% 55%)`}
-          strokeWidth="3" strokeLinecap="round"
-          strokeDasharray={`${(pct / 100) * 94.25} 94.25`}
-          transform="rotate(-90 18 18)"
-          style={{ transition: "stroke-dasharray 700ms cubic-bezier(0.4,0,0.2,1)" }}
-        />
-      </svg>
-      <span className="text-[11px] font-semibold tabular-nums text-ink-50">{pct}</span>
+      <Modal open={Boolean(photo)} onClose={() => setPhoto(null)} title="Fotografija prijave">
+        {photo && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={photo} alt="Fotografija prijave" className="max-h-[70vh] w-full rounded-xl object-contain" />
+        )}
+      </Modal>
     </div>
   );
 }

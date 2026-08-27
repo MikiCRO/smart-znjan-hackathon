@@ -2,6 +2,14 @@
 
 export type Role = "citizen" | "staff" | "admin";
 
+export interface Health {
+  status: string;
+  /** True when a real Claude API key is configured on the backend. */
+  ai: boolean;
+  model: string;
+  version: string;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -67,6 +75,17 @@ export interface ReservationRequest {
 }
 
 export type IssueStatus = "open" | "in_progress" | "resolved";
+export type IssueCategory =
+  | "smeće"
+  | "rasvjeta"
+  | "vandalizam"
+  | "infrastruktura"
+  | "zelenilo"
+  | "voda"
+  | "parking"
+  | "buka"
+  | "životinje"
+  | "ostalo";
 export type IssueSeverity = "low" | "medium" | "high" | "critical";
 
 export interface Issue {

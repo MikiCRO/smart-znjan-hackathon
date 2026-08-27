@@ -1,15 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
   CalendarClock,
   CircleParking,
   Clock,
-  Loader2,
   MapPin,
   Sparkles,
+  TriangleAlert,
   Volleyball,
 } from "lucide-react";
 
@@ -18,194 +16,199 @@ import {
   Banner,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
+  EmptyState,
+  PageHeader,
   Pill,
+  PillGroup,
+  SectionTitle,
+  SkeletonCard,
 } from "@/components/ui";
+import { SportIcon } from "@/components/icons";
 import { api } from "@/lib/api";
+import { useResource } from "@/lib/use-resource";
 import type { CitizenInsights, CourtSportDemand } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import {
+  CATEGORY_LABEL,
+  DOW_SHORT,
+  cn,
+  formatNumber,
+  hourLabel,
+} from "@/lib/utils";
 
-const DOW_LABEL = ["Pon", "Uto", "Sri", "Čet", "Pet", "Sub", "Ned"];
-
-const CATEGORY_LABEL: Record<string, string> = {
-  "smeće": "smeće",
-  "rasvjeta": "rasvjeta",
-  "vandalizam": "vandalizam",
-  "infrastruktura": "infrastruktura",
-  "zelenilo": "zelenilo",
-  "voda": "voda",
-  "parking": "parking",
-  "buka": "buka",
-  "životinje": "životinje",
-};
-
-const SPORT_EMOJI: Record<string, string> = {
-  tenis: "🎾",
-  košarka: "🏀",
-  nogomet: "⚽",
-  odbojka: "🏐",
-};
+const PERIODS = [7, 14, 30];
 
 export default function ZauzetostPage() {
-  const [data, setData] = useState<CitizenInsights | null>(null);
   const [days, setDays] = useState(14);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function load(d: number) {
-    setLoading(true);
-    setError(null);
-    try {
-      setData(await api.citizenInsights(d));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => { void load(days); }, [days]);
+  const insights = useResource(() => api.citizenInsights(days), [days]);
+  const data = insights.data;
 
   return (
-    <div className="space-y-8 animate-fade-in">
-      <header className="flex items-end justify-between flex-wrap gap-4">
-        <div>
-          <Badge tone="teal" className="mb-3"><Activity className="h-3 w-3" /> Zauzetost & uvidi</Badge>
-          <h1 className="text-3xl font-semibold text-ink-50 tracking-tight">Kad ići na Žnjan</h1>
-          <p className="text-sm text-ink-200/80 mt-1 max-w-2xl">
-            Kratki uvid kad su parkinzi puni, koji su sportski tereni najtraženiji
-            i koje lokacije najčešće zovu po popravak.
-          </p>
-        </div>
-        <div className="flex gap-2 items-center">
-          <span className="text-xs text-ink-200/70 mr-1">Period:</span>
-          {[7, 14, 30].map((d) => (
-            <Pill key={d} active={days === d} onClick={() => setDays(d)}>{d} dana</Pill>
-          ))}
-        </div>
-      </header>
+    <div className="space-y-8">
+      <PageHeader
+        title="Kad ići na Žnjan"
+        description="Kad su parkinzi puni, koji su tereni najtraženiji i koje lokacije najčešće zovu po popravak."
+        actions={
+          <PillGroup>
+            {PERIODS.map((d) => (
+              <Pill key={d} active={days === d} onClick={() => setDays(d)}>
+                {d} dana
+              </Pill>
+            ))}
+          </PillGroup>
+        }
+      />
 
-      {error && <Banner tone="critical">{error}</Banner>}
-      {(!data || loading) && (
-        <div className="flex items-center gap-2 text-ink-200">
-          <Loader2 className="h-4 w-4 animate-spin" /> Učitavam…
-        </div>
-      )}
+      {insights.error && <Banner tone="danger">{insights.error}</Banner>}
 
-      {data && (
-        <>
-          <ParkingCard insights={data.parking} />
-
-          <div>
-            <h2 className="text-xl font-semibold text-ink-50 mb-3 flex items-center gap-2">
-              <Volleyball className="h-5 w-5 text-teal-300" /> Sportski tereni — kad su najtraženiji
-            </h2>
-            <div className="grid md:grid-cols-2 gap-4">
-              {data.courts.items.map((c) => <CourtCard key={c.sport} demand={c} />)}
-              {data.courts.items.length === 0 && (
-                <Card><CardContent className="text-sm text-ink-200/70">Još nema dovoljno podataka o rezervacijama.</CardContent></Card>
-              )}
-            </div>
+      {insights.loading ? (
+        <div className="space-y-5">
+          <SkeletonCard lines={6} />
+          <div className="grid gap-4 md:grid-cols-2">
+            <SkeletonCard lines={3} />
+            <SkeletonCard lines={3} />
           </div>
+        </div>
+      ) : data ? (
+        <>
+          <ParkingInsight insights={data.parking} days={data.period_days} />
 
-          <div>
-            <h2 className="text-xl font-semibold text-ink-50 mb-3 flex items-center gap-2">
-              <MapPin className="h-5 w-5 text-teal-300" /> Lokacije koje najčešće zovu po popravak
-            </h2>
-            <Card>
-              <CardContent className="space-y-3">
-                {data.problem_locations.length === 0 && (
-                  <div className="text-sm text-ink-200/70 py-4 text-center">
-                    Trenutno nema posebno problematičnih lokacija — Žnjan diše punim plućima. 🌊
-                  </div>
-                )}
-                {data.problem_locations.map((p, i) => (
-                  <ProblemLocationRow key={p.location} loc={p} rank={i + 1} />
+          <section>
+            <SectionTitle icon={<Volleyball className="h-5 w-5" />}>
+              Sportski tereni — kad su najtraženiji
+            </SectionTitle>
+            {data.courts.items.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon={<Volleyball className="h-6 w-6" />}
+                  title="Još nema dovoljno rezervacija"
+                  description="Kad se skupi nekoliko termina, ovdje se pojavi potražnja po sportu."
+                />
+              </Card>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {data.courts.items.map((c) => (
+                  <CourtDemandCard key={c.sport} demand={c} />
                 ))}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <SectionTitle icon={<MapPin className="h-5 w-5" />}>
+              Lokacije koje najčešće zovu po popravak
+            </SectionTitle>
+            <Card>
+              <CardContent className="space-y-3 pt-5">
+                {data.problem_locations.length === 0 ? (
+                  <EmptyState
+                    icon={<Sparkles className="h-6 w-6 text-sun-400" />}
+                    title="Nema problematičnih lokacija"
+                    description="U odabranom periodu nijedna lokacija ne odskače — Žnjan diše punim plućima."
+                  />
+                ) : (
+                  data.problem_locations.map((loc, i) => (
+                    <ProblemRow key={loc.location} loc={loc} rank={i + 1} />
+                  ))
+                )}
               </CardContent>
             </Card>
-          </div>
+          </section>
         </>
-      )}
+      ) : null}
     </div>
   );
 }
 
-/* ───────────────────────────── Parking */
+/* ─────────────────────────────────────────────────────────────── Parking */
 
-function ParkingCard({ insights }: { insights: CitizenInsights["parking"] }) {
-  const peakBusy = insights.density_by_hour[insights.busiest_hour];
+function ParkingInsight({
+  insights,
+  days,
+}: {
+  insights: CitizenInsights["parking"];
+  days: number;
+}) {
+  const currentHour = new Date().getHours();
+
   return (
-    <Card glow>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <CircleParking className="h-4 w-4 text-teal-300" /> Parking — kad su gužve
-        </CardTitle>
-        <div className="text-xs text-ink-200/70 mt-1">
-          {insights.total_events} plaćenih sesija u zadnjih {insights.density_by_hour.length === 24 ? "14" : ""} dana
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        {/* tip banner */}
-        <div className="rounded-xl bg-teal-400/10 border border-teal-300/20 px-4 py-3 text-sm text-teal-100 flex items-start gap-2">
-          <Sparkles className="h-4 w-4 text-teal-300 mt-0.5 flex-shrink-0" />
-          <span>{insights.tip}</span>
+    <Card>
+      <CardContent className="space-y-6 pt-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink-50">
+              <CircleParking className="h-4 w-4 text-sun-400" /> Parking — kad su gužve
+            </h2>
+            <p className="mt-1 text-xs text-ink-400">
+              {formatNumber(insights.total_events)} plaćenih sesija u zadnjih {days} dana
+            </p>
+          </div>
+          <Badge tone="ai">
+            <Sparkles className="h-3 w-3" /> {insights.tip}
+          </Badge>
         </div>
 
-        {/* two big metrics */}
-        <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-xl bg-white/[0.04] border border-white/10 p-4">
-            <div className="text-[11px] uppercase tracking-wider text-coral-400/90 flex items-center gap-1">
-              <AlertTriangle className="h-3 w-3" /> Najjača špica
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-danger-400/20 bg-danger-500/[0.07] p-4">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-danger-300">
+              <TriangleAlert className="h-3 w-3" /> Najjača špica
             </div>
-            <div className="text-2xl font-semibold text-ink-50 mt-1 tabular-nums">
-              {DOW_LABEL[insights.busiest_dow]} · {String(insights.busiest_hour).padStart(2, "0")}:00
+            <div className="mt-1.5 text-2xl font-semibold tabular text-ink-50">
+              {DOW_SHORT[insights.busiest_dow]} · {hourLabel(insights.busiest_hour)}
             </div>
-            <div className="text-xs text-ink-200/70 mt-1">tada izbjegavaj</div>
+            <p className="mt-1 text-xs text-ink-400">tada izbjegavaj dolazak autom</p>
           </div>
-          <div className="rounded-xl bg-white/[0.04] border border-white/10 p-4">
-            <div className="text-[11px] uppercase tracking-wider text-teal-300/90 flex items-center gap-1">
+
+          <div className="rounded-xl border border-ok-400/20 bg-ok-400/[0.07] p-4">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-ok-300">
               <Clock className="h-3 w-3" /> Najmirnije
             </div>
-            <div className="text-2xl font-semibold text-ink-50 mt-1 tabular-nums">
-              {DOW_LABEL[insights.quietest_dow]} · {String(insights.quietest_hour).padStart(2, "0")}:00
+            <div className="mt-1.5 text-2xl font-semibold tabular text-ink-50">
+              {DOW_SHORT[insights.quietest_dow]} · {hourLabel(insights.quietest_hour)}
             </div>
-            <div className="text-xs text-ink-200/70 mt-1">brzo parkiraš</div>
+            <p className="mt-1 text-xs text-ink-400">parkiraš iz prve</p>
           </div>
         </div>
 
-        {/* hour-of-day sparkline (24 bars) */}
         <div>
-          <div className="text-[11px] uppercase tracking-wider text-ink-200/70 mb-2">
-            Gužva po satu (prosjek)
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-400">
+              Gužva po satu (prosjek)
+            </span>
+            <span className="flex items-center gap-3 text-[10px] text-ink-500">
+              <LegendSwatch className="bg-sun-400" label="špica" />
+              <LegendSwatch className="bg-white/25" label="ostalo" />
+              <LegendSwatch className="bg-ok-400" label="sada" />
+            </span>
           </div>
-          <div className="flex items-end gap-[2px] h-20">
+
+          <div className="flex h-32 items-stretch gap-[3px]">
             {insights.density_by_hour.map((d, h) => {
               const isPeak = h === insights.busiest_hour;
+              const isNow = h === currentHour;
               return (
-                <div
-                  key={h}
-                  className="flex-1 flex flex-col items-center gap-1"
-                  title={`${String(h).padStart(2, "0")}:00 — ${d}% relativno`}
-                >
-                  <div className="flex-1 w-full flex items-end">
+                <div key={h} className="group flex flex-1 flex-col items-center gap-1.5">
+                  <div className="flex w-full min-h-0 flex-1 items-end">
                     <div
+                      title={`${hourLabel(h)} — ${d}% relativne gužve`}
+                      style={{ height: `${Math.max(3, d)}%` }}
                       className={cn(
-                        "w-full rounded-t-sm transition-all duration-700",
+                        "w-full rounded-t transition-all duration-500",
                         isPeak
-                          ? "bg-gradient-to-t from-coral-500 to-coral-400 shadow-[0_0_12px_-2px_rgba(255,107,61,0.5)]"
-                          : "bg-gradient-to-t from-teal-500/40 to-teal-400/60",
+                          ? "bg-gradient-to-t from-sun-500 to-sun-300"
+                          : isNow
+                            ? "bg-ok-400/80"
+                            : "bg-white/20 group-hover:bg-white/35",
                       )}
-                      style={{ height: `${Math.max(4, d)}%` }}
                     />
                   </div>
-                  <div className={cn(
-                    "text-[9px] tabular-nums",
-                    isPeak ? "text-coral-400 font-semibold" : "text-ink-200/50",
-                  )}>
+                  <span
+                    className={cn(
+                      "text-[9px] tabular",
+                      isPeak ? "font-semibold text-sun-300" : isNow ? "text-ok-300" : "text-ink-500",
+                    )}
+                  >
                     {h % 3 === 0 ? String(h).padStart(2, "0") : ""}
-                  </div>
+                  </span>
                 </div>
               );
             })}
@@ -216,66 +219,83 @@ function ParkingCard({ insights }: { insights: CitizenInsights["parking"] }) {
   );
 }
 
-/* ───────────────────────────── Court demand */
-
-function CourtCard({ demand }: { demand: CourtSportDemand }) {
-  const emoji = SPORT_EMOJI[demand.sport] ?? "🏟️";
+function LegendSwatch({ className, label }: { className: string; label: string }) {
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-teal-400/20 to-ink-700/40 border border-teal-400/20 flex items-center justify-center text-xl">
-            {emoji}
-          </div>
-          <div>
-            <CardTitle>{demand.sport_label}</CardTitle>
-            <div className="text-xs text-ink-200/70 mt-0.5">
-              {demand.reservation_count} rezervacija
+    <span className="inline-flex items-center gap-1">
+      <span className={cn("h-2 w-2 rounded-sm", className)} />
+      {label}
+    </span>
+  );
+}
+
+/* ──────────────────────────────────────────────────────────────── Courts */
+
+function CourtDemandCard({ demand }: { demand: CourtSportDemand }) {
+  return (
+    <Card interactive>
+      <CardContent className="space-y-4 pt-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="grid h-11 w-11 place-items-center rounded-xl bg-white/[0.05] text-ink-200 ring-1 ring-white/10">
+              <SportIcon sport={demand.sport} />
+            </span>
+            <div>
+              <div className="text-[15px] font-semibold text-ink-50">{demand.sport_label}</div>
+              <div className="text-xs text-ink-400">
+                {formatNumber(demand.reservation_count)} rezervacija
+              </div>
             </div>
           </div>
+          <Badge tone="accent" className="shrink-0">
+            <CalendarClock className="h-3 w-3" /> {DOW_SHORT[demand.peak_dow]} ·{" "}
+            {hourLabel(demand.peak_hour)}
+          </Badge>
         </div>
-        <Badge tone="teal">
-          <CalendarClock className="h-3 w-3" /> {DOW_LABEL[demand.peak_dow]} · {String(demand.peak_hour).padStart(2, "0")}h
-        </Badge>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div>
-          <div className="text-[11px] uppercase tracking-wider text-ink-200/70">Najpopularniji teren</div>
-          <div className="text-sm text-ink-50 mt-0.5">{demand.most_booked_court_name}</div>
+
+        <div className="rounded-xl border border-white/[0.07] bg-white/[0.03] px-3.5 py-2.5">
+          <div className="text-[11px] uppercase tracking-[0.09em] text-ink-400">
+            Najpopularniji teren
+          </div>
+          <div className="mt-0.5 text-sm text-ink-50">{demand.most_booked_court_name}</div>
         </div>
-        <div className="rounded-xl bg-teal-400/10 border border-teal-300/20 px-3 py-2 text-xs text-teal-100 flex items-start gap-2">
-          <Sparkles className="h-3.5 w-3.5 text-teal-300 mt-0.5 flex-shrink-0" />
-          <span>{demand.tip}</span>
-        </div>
+
+        <p className="flex items-start gap-2 text-[13px] leading-relaxed text-sun-100">
+          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sun-400" />
+          {demand.tip}
+        </p>
       </CardContent>
     </Card>
   );
 }
 
-/* ───────────────────────────── Problem location row */
+/* ─────────────────────────────────────────────────────── Problem location */
 
-function ProblemLocationRow({ loc, rank }: { loc: CitizenInsights["problem_locations"][number]; rank: number }) {
-  const tone =
-    loc.cleanliness_score >= 60 ? "warning"
-      : loc.cleanliness_score >= 30 ? "warning"
-      : "critical";
+function ProblemRow({
+  loc,
+  rank,
+}: {
+  loc: CitizenInsights["problem_locations"][number];
+  rank: number;
+}) {
+  const tone = loc.cleanliness_score >= 55 ? "warn" : "danger";
+
   return (
-    <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 hover:bg-white/[0.05] transition-colors">
-      <div className="flex items-start gap-3">
-        <div className="h-8 w-8 rounded-lg bg-white/[0.05] border border-white/10 flex items-center justify-center text-xs font-semibold tabular-nums text-teal-300 flex-shrink-0">
-          #{rank}
+    <div className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5 transition-colors hover:bg-white/[0.045]">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.05] text-xs font-semibold tabular text-sun-300">
+        {rank}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="truncate text-sm text-ink-50" title={loc.location}>
+            {loc.location}
+          </span>
+          <Badge tone="neutral">{CATEGORY_LABEL[loc.top_issue] ?? loc.top_issue}</Badge>
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1 flex-wrap">
-            <div className="text-sm text-ink-50 truncate" title={loc.location}>{loc.location}</div>
-            <Badge tone="neutral" className="capitalize">{CATEGORY_LABEL[loc.top_issue] ?? loc.top_issue}</Badge>
-          </div>
-          <div className="text-xs text-ink-200/80">{loc.note}</div>
-        </div>
-        <div className="text-right flex-shrink-0">
-          <Badge tone={tone}>{loc.cleanliness_score}/100</Badge>
-        </div>
+        <p className="mt-1 text-xs leading-relaxed text-ink-400">{loc.note}</p>
       </div>
+      <Badge tone={tone} className="shrink-0" title="Ocjena čistoće: 100 = najčišće">
+        {loc.cleanliness_score}/100
+      </Badge>
     </div>
   );
 }

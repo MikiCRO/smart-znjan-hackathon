@@ -1,15 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Camera,
-  Loader2,
+  CheckCircle2,
+  ImageUp,
   MapPin,
-  Megaphone,
   Send,
   Sparkles,
-  Star,
   Trash2,
+  Wand2,
 } from "lucide-react";
 
 import {
@@ -18,31 +18,26 @@ import {
   Button,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
+  EmptyState,
+  Field,
   Input,
+  Modal,
+  PageHeader,
   Pill,
+  PillGroup,
+  Ring,
   TextArea,
 } from "@/components/ui";
-import { api } from "@/lib/api";
+import { useToast } from "@/components/toast";
+import { api, errorMessage } from "@/lib/api";
 import { useRole } from "@/lib/role-context";
-import type { Issue, IssueSeverity } from "@/lib/types";
-import { cn, relativeTime } from "@/lib/utils";
+import { useResource } from "@/lib/use-resource";
+import type { Issue } from "@/lib/types";
+import { SEVERITY_TONE, STATUS_TONE } from "@/lib/tone";
+import { CATEGORY_LABEL, SEVERITY_LABEL, STATUS_LABEL, cn, relativeTime } from "@/lib/utils";
 
-
-const SEVERITY_TONE: Record<IssueSeverity, "neutral" | "info" | "warning" | "critical"> = {
-  low: "neutral",
-  medium: "info",
-  high: "warning",
-  critical: "critical",
-};
-
-const SEVERITY_LABEL: Record<IssueSeverity, string> = {
-  low: "Niski prioritet",
-  medium: "Srednji prioritet",
-  high: "Visoki prioritet",
-  critical: "Kritično",
-};
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const MAX_DESC = 600;
 
 const SAMPLE_REPORTS = [
   {
@@ -64,225 +59,369 @@ const SAMPLE_REPORTS = [
 
 export default function PrijavaPage() {
   const { user, refresh } = useRole();
+  const toast = useToast();
+
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
+  const [descError, setDescError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<Issue | null>(null);
-  const [mine, setMine] = useState<Issue[]>([]);
-  const [learnedFromCount, setLearnedFromCount] = useState<number>(0);
+  const [learnedFrom, setLearnedFrom] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [lightbox, setLightbox] = useState<string | null>(null);
+
   const fileRef = useRef<HTMLInputElement>(null);
+  const mine = useResource(
+    () => (user ? api.userIssues(user.id) : Promise.resolve([])),
+    [user?.id],
+  );
 
-  async function loadMine() {
-    if (!user) return;
-    try {
-      setMine(await api.userIssues(user.id));
-    } catch { /* ignore */ }
-  }
+  const readFile = useCallback(
+    (file: File | null | undefined) => {
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        toast.error("Neispravna datoteka", "Podržane su samo slike (JPG, PNG, WEBP).");
+        return;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        toast.error("Slika je prevelika", "Maksimalno 5 MB.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => setPhoto(String(reader.result));
+      reader.onerror = () => toast.error("Slika se nije učitala");
+      reader.readAsDataURL(file);
+    },
+    [toast],
+  );
 
-  useEffect(() => { void loadMine(); }, [user?.id]); // eslint-disable-line
-
-  function onFile(file: File | null) {
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setError("Slika je prevelika (max 5 MB).");
-      return;
+  // Paste-to-attach — the fastest path when you already have a screenshot.
+  useEffect(() => {
+    function onPaste(e: ClipboardEvent) {
+      const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith("image/"));
+      if (item) readFile(item.getAsFile());
     }
-    const reader = new FileReader();
-    reader.onload = () => setPhoto(String(reader.result));
-    reader.readAsDataURL(file);
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [readFile]);
+
+  function clearPhoto() {
+    setPhoto(null);
+    if (fileRef.current) fileRef.current.value = "";
   }
 
   async function submit() {
-    if (!user || !description.trim()) {
-      setError("Opišite što ste primijetili.");
+    if (!user) return;
+    const text = description.trim();
+    if (text.length < 10) {
+      setDescError("Opiši problem s barem 10 znakova — AI treba kontekst.");
       return;
     }
+    setDescError(null);
     setBusy(true);
-    setError(null);
-    setLast(null);
     try {
       const created = await api.createIssue({
         user_id: user.id,
-        description: description.trim(),
+        description: text,
         location_hint: location.trim(),
         photo_data_url: photo,
       });
       setLast(created);
-      // How many staff corrections fed into this classification — best-effort
+
       try {
         const { count } = await api.correctionsCount();
-        setLearnedFromCount(count);
-      } catch { /* ignore */ }
-      await loadMine();
-      await refresh();
+        setLearnedFrom(count);
+      } catch {
+        /* the correction counter is a nice-to-have, never block on it */
+      }
+
+      toast.ok("Prijava poslana", `+${created.points_awarded} bodova · ${created.suggested_department}`);
       setDescription("");
       setLocation("");
-      setPhoto(null);
-      if (fileRef.current) fileRef.current.value = "";
+      clearPhoto();
+      await Promise.all([mine.reload(), refresh()]);
     } catch (e) {
-      setError(String(e));
+      toast.error("Prijava nije poslana", errorMessage(e));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="space-y-8 animate-fade-in">
-      <header>
-        <Badge tone="ai" className="mb-3"><Sparkles className="h-3 w-3" /> AI klasifikacija</Badge>
-        <h1 className="text-3xl font-semibold text-ink-50 tracking-tight">Prijavi problem na Žnjanu</h1>
-        <p className="text-sm text-ink-200/80 mt-1 max-w-2xl">
-          Slikaj ili opiši — <span className="text-teal-300">Claude</span> automatski klasificira,
-          procjenjuje prioritet i šalje na pravi gradski odjel. Svaka prijava donosi bodove.
-        </p>
-      </header>
+    <div className="space-y-8">
+      <PageHeader
+        title="Prijavi problem na Žnjanu"
+        description="Slikaj ili opiši što si vidio. AI odredi kategoriju, ozbiljnost i nadležni odjel — ti dobiješ bodove."
+      />
 
-      {error && <Banner tone="critical">{error}</Banner>}
-
-      <div className="grid lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2">
-          <CardHeader><CardTitle>Nova prijava</CardTitle></CardHeader>
-          <CardContent className="space-y-5">
+      <div className="grid gap-5 lg:grid-cols-5">
+        {/* ── Form */}
+        <Card className="lg:col-span-3">
+          <CardContent className="space-y-5 pt-5">
             <div>
-              <label className="text-[11px] uppercase tracking-wider text-ink-200/70 mb-1.5 block">
-                Brzi izbori za demo
-              </label>
-              <div className="flex flex-wrap gap-2">
+              <span className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-400">
+                Brzi primjeri
+              </span>
+              <PillGroup>
                 {SAMPLE_REPORTS.map((s) => (
-                  <Pill key={s.label} onClick={() => { setDescription(s.desc); setLocation(s.where); }}>
+                  <Pill
+                    key={s.label}
+                    onClick={() => {
+                      setDescription(s.desc);
+                      setLocation(s.where);
+                      setDescError(null);
+                    }}
+                  >
                     {s.label}
                   </Pill>
                 ))}
-              </div>
+              </PillGroup>
             </div>
 
-            <div>
-              <label className="text-[11px] uppercase tracking-wider text-ink-200/70 mb-1.5 block">Opis</label>
-              <TextArea
-                rows={4}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Što ste vidjeli? Što treba popraviti?"
-              />
-            </div>
+            <Field
+              label="Opis problema"
+              required
+              error={descError}
+              hint={`${description.length} / ${MAX_DESC} znakova`}
+            >
+              {(p) => (
+                <TextArea
+                  {...p}
+                  rows={5}
+                  maxLength={MAX_DESC}
+                  value={description}
+                  placeholder="Što ste vidjeli? Gdje točno? Koliko dugo traje?"
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    if (descError) setDescError(null);
+                  }}
+                />
+              )}
+            </Field>
+
+            <Field
+              label={
+                <>
+                  <MapPin className="h-3 w-3" /> Lokacija (orijentir)
+                </>
+              }
+              hint="Pomaže ekipi da nađe problem iz prve."
+            >
+              {(p) => (
+                <Input
+                  {...p}
+                  value={location}
+                  placeholder="Npr. Šetalište, kod stepenica za plažu"
+                  onChange={(e) => setLocation(e.target.value)}
+                />
+              )}
+            </Field>
 
             <div>
-              <label className="text-[11px] uppercase tracking-wider text-ink-200/70 mb-1.5 block">
-                <MapPin className="h-3 w-3 inline mr-1" /> Lokacija (orijentir)
-              </label>
-              <Input
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="Npr. Šetalište, kod stepenica za plažu"
-              />
-            </div>
+              <span className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-400">
+                <Camera className="h-3 w-3" /> Fotografija (opcionalno)
+              </span>
 
-            <div>
-              <label className="text-[11px] uppercase tracking-wider text-ink-200/70 mb-1.5 block">
-                <Camera className="h-3 w-3 inline mr-1" /> Fotografija (opcionalno)
-              </label>
               {photo ? (
-                <div className="relative">
+                <div className="relative overflow-hidden rounded-xl border border-white/10">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={photo} alt="preview" className="rounded-xl border border-white/10 max-h-72 object-cover w-full" />
+                  <img
+                    src={photo}
+                    alt="Pregled priložene fotografije"
+                    className="max-h-72 w-full cursor-zoom-in object-cover"
+                    onClick={() => setLightbox(photo)}
+                  />
                   <button
                     type="button"
-                    onClick={() => { setPhoto(null); if (fileRef.current) fileRef.current.value = ""; }}
-                    className="absolute top-2 right-2 h-8 w-8 rounded-lg bg-ink-900/80 border border-white/15 text-ink-100 hover:text-rose-300 flex items-center justify-center"
+                    onClick={clearPhoto}
                     aria-label="Ukloni sliku"
+                    className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-lg border border-white/15 bg-ink-950/80 text-ink-100 backdrop-blur transition-colors hover:text-danger-300"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               ) : (
-                <label className="block cursor-pointer rounded-xl border border-dashed border-white/15 hover:border-teal-300/40 bg-white/[0.02] hover:bg-white/[0.04] transition-colors p-8 text-center">
-                  <Camera className="h-6 w-6 mx-auto text-teal-300/80 mb-2" />
-                  <div className="text-sm text-ink-100">Klikni za upload ili snimi</div>
-                  <div className="text-xs text-ink-200/60 mt-1">JPG / PNG · do 5 MB · poslat će se Claudeu na vision analizu</div>
+                <label
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
+                    readFile(e.dataTransfer.files?.[0]);
+                  }}
+                  className={cn(
+                    "flex cursor-pointer flex-col items-center rounded-xl border border-dashed p-8 text-center transition-colors",
+                    dragging
+                      ? "border-sun-400/70 bg-sun-400/[0.08]"
+                      : "border-white/15 bg-white/[0.02] hover:border-sun-400/40 hover:bg-white/[0.04]",
+                  )}
+                >
+                  <ImageUp className="mb-2 h-6 w-6 text-sun-400/80" />
+                  <span className="text-sm text-ink-100">Povuci sliku, zalijepi (Ctrl+V) ili klikni</span>
+                  <span className="mt-1 text-xs text-ink-500">
+                    JPG / PNG · do 5 MB · šalje se Claudeu na vision analizu
+                  </span>
                   <input
                     ref={fileRef}
                     type="file"
                     accept="image/*"
                     capture="environment"
-                    className="hidden"
-                    onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+                    className="sr-only"
+                    onChange={(e) => readFile(e.target.files?.[0])}
                   />
                 </label>
               )}
             </div>
 
-            <div className="flex items-center justify-between pt-2">
-              <div className="text-xs text-ink-200/70">
-                <Star className="h-3 w-3 inline text-teal-300 mr-1" />
-                Bodovi se dodjeljuju po procijenjenoj ozbiljnosti (15–50 bodova).
-              </div>
-              <Button onClick={submit} disabled={busy} size="lg">
-                {busy
-                  ? <><Loader2 className="h-4 w-4 animate-spin" /> Claude analizira…</>
-                  : <><Send className="h-4 w-4" /> Pošalji prijavu</>}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
+              <p className="text-xs text-ink-400">
+                <Sparkles className="mr-1 inline h-3 w-3 text-sun-400" />
+                Bodovi po ozbiljnosti: 15 (nizak) → 50 (kritično).
+              </p>
+              <Button size="lg" loading={busy} disabled={!user} onClick={() => void submit()}>
+                {busy ? "Claude analizira…" : <>
+                  <Send className="h-4 w-4" /> Pošalji prijavu
+                </>}
               </Button>
             </div>
           </CardContent>
         </Card>
 
-        <div className="space-y-4">
-          {last && (
-            <Card glow className="animate-slide-up">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-teal-300" /> AI procjena
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex flex-wrap gap-2">
-                  <Badge tone={SEVERITY_TONE[last.severity]}>{SEVERITY_LABEL[last.severity]}</Badge>
-                  <Badge tone="teal">{last.category}</Badge>
-                  <Badge tone="info">prioritet {last.priority_score}/100</Badge>
-                  {last.ai_grounded && <Badge tone="ai">Claude</Badge>}
-                </div>
-                <div className="text-sm text-ink-100">{last.ai_summary}</div>
-                <div className="text-xs text-ink-200/70">
-                  Usmjereno na: <span className="text-ink-50">{last.suggested_department}</span>
-                </div>
-                <div className="rounded-xl bg-teal-400/10 border border-teal-400/20 px-3 py-2 text-sm text-teal-100">
-                  +{last.points_awarded} bodova dodano na tvoj račun
-                </div>
-                {learnedFromCount > 0 && (
-                  <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3 py-2 text-xs text-ink-100">
-                    <Sparkles className="h-3 w-3 inline text-teal-300 mr-1" />
-                    AI je u ovu procjenu uključio <strong className="text-teal-200">{learnedFromCount}</strong> ispravak/ispravaka koje su unijeli gradski stručnjaci.
-                  </div>
-                )}
+        {/* ── AI result + history */}
+        <div className="space-y-4 lg:col-span-2">
+          {last ? (
+            <AiResultCard issue={last} learnedFrom={learnedFrom} />
+          ) : (
+            <Card className="border-dashed">
+              <CardContent className="pt-2">
+                <EmptyState
+                  icon={<Wand2 className="h-6 w-6 text-sun-400" />}
+                  title="AI procjena se pojavi ovdje"
+                  description="Nakon slanja vidiš kategoriju, ozbiljnost, prioritet 0–100 i odjel kojem je prijava proslijeđena."
+                />
               </CardContent>
             </Card>
           )}
 
           <Card>
-            <CardHeader><CardTitle>Tvoje prijave</CardTitle></CardHeader>
-            <CardContent className="space-y-3">
-              {mine.length === 0 && <div className="text-sm text-ink-200/70">Još nema prijava.</div>}
-              {mine.map((i) => (
-                <div key={i.id} className="border-b border-white/[0.06] last:border-0 pb-3 last:pb-0">
-                  <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    <Badge tone={SEVERITY_TONE[i.severity]}>{i.severity}</Badge>
-                    <Badge tone="neutral">{i.category}</Badge>
-                    <span className={cn(
-                      "text-[10px] px-2 py-0.5 rounded-full border",
-                      i.status === "resolved" ? "border-emerald-300/30 text-emerald-200 bg-emerald-400/10"
-                        : i.status === "in_progress" ? "border-amber-300/30 text-amber-200 bg-amber-400/10"
-                        : "border-white/15 text-ink-100 bg-white/[0.05]",
-                    )}>{i.status}</span>
-                    <span className="text-[11px] text-ink-200/60 ml-auto">{relativeTime(i.created_at)}</span>
-                  </div>
-                  <div className="text-sm text-ink-100 line-clamp-2">{i.description}</div>
+            <CardContent className="pt-5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[15px] font-semibold text-ink-50">Tvoje prijave</h2>
+                {mine.data && mine.data.length > 0 && (
+                  <Badge tone="neutral">{mine.data.length}</Badge>
+                )}
+              </div>
+
+              {mine.loading ? (
+                <div className="mt-4 space-y-3">
+                  <div className="skeleton h-14 rounded-lg" />
+                  <div className="skeleton h-14 rounded-lg" />
                 </div>
-              ))}
+              ) : (mine.data ?? []).length === 0 ? (
+                <p className="mt-3 text-sm text-ink-400">
+                  Još nemaš prijava. Prva ti donosi barem 15 bodova.
+                </p>
+              ) : (
+                <ul className="mt-3 max-h-[520px] space-y-3 overflow-y-auto pr-1">
+                  {(mine.data ?? []).map((issue) => (
+                    <li
+                      key={issue.id}
+                      className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={SEVERITY_TONE[issue.severity]}>
+                          {SEVERITY_LABEL[issue.severity] ?? issue.severity}
+                        </Badge>
+                        <Badge tone="neutral">
+                          {CATEGORY_LABEL[issue.category] ?? issue.category}
+                        </Badge>
+                        <Badge tone={STATUS_TONE[issue.status] ?? "neutral"}>
+                          {STATUS_LABEL[issue.status] ?? issue.status}
+                        </Badge>
+                        <span className="ml-auto text-[11px] text-ink-500">
+                          {relativeTime(issue.created_at)}
+                        </span>
+                      </div>
+                      <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-ink-200">
+                        {issue.description}
+                      </p>
+                      {issue.photo_data_url && (
+                        <button
+                          type="button"
+                          onClick={() => setLightbox(issue.photo_data_url)}
+                          className="mt-2 text-[11px] text-sun-300 hover:text-sun-200"
+                        >
+                          Prikaži fotografiju
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </CardContent>
           </Card>
         </div>
       </div>
+
+      <Modal open={Boolean(lightbox)} onClose={() => setLightbox(null)} title="Fotografija prijave">
+        {lightbox && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={lightbox} alt="Fotografija prijave" className="max-h-[70vh] w-full rounded-xl object-contain" />
+        )}
+      </Modal>
     </div>
+  );
+}
+
+/* ────────────────────────────────────────────────────────── AI result card */
+
+function AiResultCard({ issue, learnedFrom }: { issue: Issue; learnedFrom: number }) {
+  return (
+    <Card>
+      <CardContent className="space-y-4 pt-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-sun-400">
+              <Sparkles className="h-3.5 w-3.5" /> AI procjena
+            </div>
+            <h2 className="mt-1.5 text-lg font-semibold text-ink-50">
+              {SEVERITY_LABEL[issue.severity] ?? issue.severity} prioritet
+            </h2>
+          </div>
+          <Ring value={issue.priority_score} size={56} label={`Prioritet ${issue.priority_score} od 100`} />
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={SEVERITY_TONE[issue.severity]}>{SEVERITY_LABEL[issue.severity]}</Badge>
+          <Badge tone="accent">{CATEGORY_LABEL[issue.category] ?? issue.category}</Badge>
+          <Badge tone={issue.ai_grounded ? "ai" : "neutral"}>
+            {issue.ai_grounded ? "Claude" : "Offline heuristika"}
+          </Badge>
+        </div>
+
+        <p className="text-sm leading-relaxed text-ink-100">{issue.ai_summary}</p>
+
+        <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-[13px]">
+          <div className="text-ink-400">Proslijeđeno odjelu</div>
+          <div className="mt-0.5 font-medium text-ink-50">{issue.suggested_department}</div>
+        </div>
+
+        <Banner tone="ok" icon={<CheckCircle2 className="h-4 w-4" />}>
+          <strong>+{issue.points_awarded} bodova</strong> dodano na tvoj račun.
+        </Banner>
+
+        {learnedFrom > 0 && (
+          <p className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-xs text-ink-300">
+            <Sparkles className="mr-1 inline h-3 w-3 text-sun-400" />
+            U procjenu je uključeno <strong className="text-sun-300">{learnedFrom}</strong>{" "}
+            ispravaka gradskih stručnjaka.
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
